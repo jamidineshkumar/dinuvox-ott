@@ -2,30 +2,42 @@ const SUPABASE_URL = process.env.SUPABASE_URL || "https://gnexauqypriiaxjgmdtl.s
 const KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
 
 module.exports = async function handler(req, res) {
-  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
+  res.setHeader("Pragma", "no-cache");
   if (req.method !== "GET") return res.status(405).send("Method not allowed");
   try {
     if (!KEY) throw new Error("Missing Supabase publishable key");
     const endpoint = new URL("/rest/v1/media_server_registry", SUPABASE_URL);
-    endpoint.search = new URLSearchParams({ id: "eq.1", select: "public_url,is_online" }).toString();
+    // Resolve the latest published tunnel URL instead of assuming the registry row is id=1.
+    endpoint.search = new URLSearchParams({
+      select: "public_url,is_online,updated_at",
+      order: "updated_at.desc",
+      limit: "1"
+    }).toString();
     const response = await fetch(endpoint, {
-      headers: { apikey: KEY, Authorization: `Bearer ${KEY}` },
+      headers: {
+        apikey: KEY,
+        Authorization: `Bearer ${KEY}`,
+        "Cache-Control": "no-cache",
+        Pragma: "no-cache"
+      },
       cache: "no-store"
     });
-    if (!response.ok) throw new Error("Registry unavailable");
+    if (!response.ok) throw new Error(`Registry unavailable (HTTP ${response.status})`);
     const rows = await response.json();
     const row = rows[0];
     if (!row || !row.is_online || !row.public_url) return offline(res);
+
     const target = new URL(row.public_url);
-    if (target.protocol !== "https:" || !/^[a-z0-9-]+\.trycloudflare\.com$/i.test(target.hostname)) {
+    if (target.protocol !== "https:" || !/^[a-z0-9-]+\\.trycloudflare\\.com$/i.test(target.hostname)) {
       throw new Error("Invalid registered tunnel address");
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
+    const timer = setTimeout(() => controller.abort(), 8000);
     let healthy = false;
     try {
       const health = await fetch(target.origin + "/api/health", {
-        headers: { "User-Agent": "DinuVoX-Permanent-Link/1.0" },
+        headers: { "User-Agent": "DinuVoX-Permanent-Link/1.0", "Cache-Control": "no-cache" },
         cache: "no-store",
         signal: controller.signal
       });
