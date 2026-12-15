@@ -77,7 +77,7 @@ h1 em{display:block;margin-top:3px;font-style:normal;background:linear-gradient(
   }catch(e){statusText.textContent='Connection unavailable';message.textContent='We could not reach the cinema status service. Check your connection and try again.'}
   loader.hidden=true;retry.hidden=false;
  }
- retry.addEventListener('click',e=>{e.preventDefault();connect()});connect();
+ retry.addEventListener('click',e=>{e.preventDefault();connect()});connect();window.setInterval(()=>{if(!retry.hidden)connect()},15000);
 })();
 </script>
 </body></html>
