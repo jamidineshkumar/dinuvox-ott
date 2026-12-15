@@ -29,7 +29,7 @@ module.exports = async function handler(req, res) {
     if (!row || !row.is_online || !row.public_url) return offline(res);
 
     const target = new URL(row.public_url);
-    if (target.protocol !== "https:" || !/^[a-z0-9-]+\\.trycloudflare\\.com$/i.test(target.hostname)) {
+    if (target.protocol !== "https:" || !/^[a-z0-9-]+\.trycloudflare\.com$/i.test(target.hostname)) {
       throw new Error("Invalid registered tunnel address");
     }
     const controller = new AbortController();
