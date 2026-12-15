@@ -1,55 +1,65 @@
 const SUPABASE_URL = process.env.SUPABASE_URL || "https://gnexauqypriiaxjgmdtl.supabase.co";
 const KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
+const FIXED_MEDIA_URL = process.env.MEDIA_SERVER_URL;
+
+function validMediaUrl(value) {
+  const parsed = new URL(value);
+  if (parsed.protocol !== "https:") return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!host.endsWith(".ts.net") && !/^[a-z0-9-]+\.trycloudflare\.com$/i.test(host)) return null;
+  return parsed.origin;
+}
+
+async function resolveLiveServer() {
+  if (FIXED_MEDIA_URL) {
+    const origin = validMediaUrl(FIXED_MEDIA_URL);
+    if (!origin) throw new Error("MEDIA_SERVER_URL must be a valid HTTPS *.ts.net hostname");
+    return await checkHealth(origin) ? origin : null;
+  }
+  if (!KEY) throw new Error("Set MEDIA_SERVER_URL to the permanent Tailscale Funnel URL");
+  const endpoint = new URL("/rest/v1/media_server_registry", SUPABASE_URL);
+  endpoint.search = new URLSearchParams({
+    select: "public_url,is_online,updated_at",
+    order: "updated_at.desc",
+    limit: "1"
+  }).toString();
+  const response = await fetch(endpoint, {
+    headers: { apikey: KEY, Authorization: `Bearer ${KEY}`, "Cache-Control": "no-cache" },
+    cache: "no-store"
+  });
+  if (!response.ok) throw new Error(`Registry unavailable (HTTP ${response.status})`);
+  const rows = await response.json();
+  const row = rows[0];
+  if (!row || !row.is_online || !row.public_url) return null;
+  const origin = validMediaUrl(row.public_url);
+  return origin && await checkHealth(origin) ? origin : null;
+}
+
+async function checkHealth(origin) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(origin + "/api/health", {
+      headers: { "User-Agent": "DinuVoX-Permanent-Link/2.0", "Cache-Control": "no-cache" },
+      cache: "no-store",
+      signal: controller.signal
+    });
+    if (!response.ok) return false;
+    const data = await response.json();
+    return !!(data && data.ok);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
   res.setHeader("Pragma", "no-cache");
   if (req.method !== "GET") return res.status(405).send("Method not allowed");
   try {
-    if (!KEY) throw new Error("Missing Supabase publishable key");
-    const endpoint = new URL("/rest/v1/media_server_registry", SUPABASE_URL);
-    // Resolve the latest published tunnel URL instead of assuming the registry row is id=1.
-    endpoint.search = new URLSearchParams({
-      select: "public_url,is_online,updated_at",
-      order: "updated_at.desc",
-      limit: "1"
-    }).toString();
-    const response = await fetch(endpoint, {
-      headers: {
-        apikey: KEY,
-        Authorization: `Bearer ${KEY}`,
-        "Cache-Control": "no-cache",
-        Pragma: "no-cache"
-      },
-      cache: "no-store"
-    });
-    if (!response.ok) throw new Error(`Registry unavailable (HTTP ${response.status})`);
-    const rows = await response.json();
-    const row = rows[0];
-    if (!row || !row.is_online || !row.public_url) return offline(res);
-
-    const target = new URL(row.public_url);
-    if (target.protocol !== "https:" || !/^[a-z0-9-]+\.trycloudflare\.com$/i.test(target.hostname)) {
-      throw new Error("Invalid registered tunnel address");
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    let healthy = false;
-    try {
-      const health = await fetch(target.origin + "/api/health", {
-        headers: { "User-Agent": "DinuVoX-Permanent-Link/1.0", "Cache-Control": "no-cache" },
-        cache: "no-store",
-        signal: controller.signal
-      });
-      if (health.ok) {
-        const data = await health.json();
-        healthy = !!(data && data.ok);
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-    if (!healthy) return offline(res);
-    return res.redirect(302, target.origin + "/login");
+    const origin = await resolveLiveServer();
+    if (!origin) return offline(res);
+    return res.redirect(302, origin + "/login");
   } catch (error) {
     console.error("DinuVoX launch failed:", error.message);
     return offline(res);
