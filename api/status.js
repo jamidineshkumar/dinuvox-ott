@@ -27,7 +27,7 @@ async function getLiveServer() {
   if (!row || !row.is_online || !row.public_url) return null;
 
   const parsed = new URL(row.public_url);
-  if (parsed.protocol !== "https:" || !/^[a-z0-9-]+\\.trycloudflare\\.com$/i.test(parsed.hostname)) return null;
+  if (parsed.protocol !== "https:" || !/^[a-z0-9-]+\.trycloudflare\.com$/i.test(parsed.hostname)) return null;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
